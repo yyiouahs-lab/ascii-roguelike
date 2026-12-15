@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When the Mountain Calls: The ASCII Roguelike</title>
+<style>
+  :root{--bg:#10151c;--panel:#18202b;--ink:#e8e2d0;--dim:#9aa7b4;--gold:#f2c14e;--red:#ff6b5e;--green:#7fd08a;--blue:#7fc4d0}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,'Times New Roman',serif}
+  main{max-width:1080px;margin:0 auto;padding:18px 14px 40px}
+  h1{font-size:clamp(22px,4vw,36px);margin:4px 0 2px;color:var(--gold);letter-spacing:.5px}
+  .sub{color:var(--dim);font-style:italic;margin:0 0 14px}
+  .rules{background:var(--panel);border:1px solid #2b3747;border-radius:10px;padding:12px 16px;line-height:1.55;font-size:15px}
+  .rules b{color:var(--gold)}
+  .wrap{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px;align-items:flex-start}
+  #board{background:#0a0e13;border:1px solid #2b3747;border-radius:10px;padding:14px;font-family:'Courier New',ui-monospace,monospace;
+    font-size:clamp(17px,3.4vw,27px);line-height:1.18;letter-spacing:2px;white-space:pre;user-select:none}
+  .side{flex:1 1 300px;min-width:280px}
+  .card{background:var(--panel);border:1px solid #2b3747;border-radius:10px;padding:12px 14px;margin-bottom:12px;line-height:1.5;font-size:15px}
+  .card h2{margin:0 0 6px;font-size:16px;color:var(--gold);letter-spacing:1px;text-transform:uppercase}
+  #log{height:168px;overflow-y:auto;font-size:14px}
+  #log div{margin:2px 0}
+  .warn{color:var(--red)} .good{color:var(--green)} .info{color:var(--blue)}
+  button{background:#243145;color:var(--ink);border:1px solid #3a4c66;border-radius:8px;padding:9px 13px;font-size:15px;cursor:pointer}
+  button:hover{background:#2e405c} button:disabled{opacity:.4;cursor:default}
+  input{background:#0a0e13;color:var(--ink);border:1px solid #3a4c66;border-radius:8px;padding:8px;width:130px;font-size:15px}
+  .pad{display:grid;grid-template-columns:repeat(3,52px);gap:6px;justify-content:center;margin:6px 0}
+  .pad button{padding:10px 0;font-size:17px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .threat{background:rgba(255,60,40,.35);border-radius:3px}
+  .dimcell{color:#3d4756}
+  #overlay{position:fixed;inset:0;background:rgba(5,8,12,.82);display:none;align-items:center;justify-content:center;z-index:5}
+  #overlay .box{background:var(--panel);border:1px solid var(--gold);border-radius:12px;padding:28px 34px;text-align:center;max-width:440px;line-height:1.6}
+  #overlay h2{color:var(--gold);margin-top:0}
+  kbd{background:#0a0e13;border:1px solid #3a4c66;border-bottom-width:2px;border-radius:4px;padding:0 5px;font-family:inherit}
+</style>
+</head>
+<body>
+<main>
+  <h1>🏔 When the Mountain Calls</h1>
+  <p class="sub">The ASCII Roguelike — one seed, one quest, one way back down. Death is final.</p>
+
+  <section class="rules">
+    <b>How to play.</b> You are <b>@</b>. Cross <b>9 seeded mountain regions</b> along the winding pass to the summit
+    shrine, complete this run's quest — <b>recover the relic</b>, <b>lift the curse at the altar</b>, or
+    <b>drive off the summit beast</b> — then <b>return to the trailhead (&gt;)</b>. The pass <b>changes behind you</b>
+    on the way back: a rockfall seals one road and a wind tunnel opens another.
+    <br><b>Gear opens the way:</b> the <b>ice pick (⛏)</b> crosses ice <b>~</b>, the <b>lantern (✦)</b> lights dark
+    caverns, the <b>rope (⌒)</b> crosses chasms <b>:</b>. A carved stone at the trailhead always tells the truth.
+    <br><b>Tactics beat numbers.</b> Red tiles are <b>telegraphed danger</b> — step off them. Bump an enemy to strike it.
+    Push boulders <b>o</b> to block a slinger's sightline or crush a foe; lure enemies onto scree traps <b>^</b>;
+    split pika packs so they lose their pack bonus; sidestep a crag ram's charge and let it smash into rock.
+    <br><b>Keys:</b> <kbd>↑↓←→</kbd>/<kbd>WASD</kbd> move &amp; face · <kbd>Q</kbd> Blink (teleport 3, cooldown 4) ·
+    <kbd>E</kbd> Shove (push foe 2, cooldown 3) · <kbd>.</kbd>/<kbd>Space</kbd> wait · <kbd>R</kbd> restart same seed.
+    Buttons below do the same for mouse/touch. Skills fire in the direction you last faced.
+    <br><b>Reading a fight:</b> the intent panel names each foe's next move before it lands, so waiting,
+    sidestepping, or shoving is a choice with a visible cost — never a dice roll you cannot see.
+  </section>
+
+  <div class="wrap">
+    <div>
+      <div id="board" aria-label="game board"></div>
+      <div class="card" style="margin-top:12px">
+        <div class="pad">
+          <span></span><button data-dir="0,-1">↑</button><span></span>
+          <button data-dir="-1,0">←</button><button id="btnWait">·</button><button data-dir="1,0">→</button>
+          <span></span><button data-dir="0,1">↓</button><span></span>
+        </div>
+        <div class="row" style="justify-content:center">
+          <button id="btnBlink">Q · Blink</button>
+          <button id="btnShove">E · Shove</button>
+        </div>
+        <div class="row" style="justify-content:center">
+          <input id="seedInput" aria-label="seed" placeholder="seed">
+          <button id="btnSeed">New run (seed)</button>
+          <button id="btnRandom">Random seed</button>
+          <button id="btnRestart">Restart</button>
+        </div>
+      </div>
+    </div>
+    <div class="side">
+      <div class="card"><h2 id="regionName">—</h2><div id="hud"></div></div>
+      <div class="card"><h2>Quest &amp; the true clue</h2><div id="quest"></div></div>
+      <div class="card"><h2>Enemy intentions</h2><div id="intents"></div></div>
+      <div class="card"><h2>Legend</h2>
+        @ you · R Crag Ram (telegraphs a charge) · S Eyrie Slinger (telegraphs a shot) ·
+        p Pika (hits harder beside a packmate) · B Summit Beast · o boulder (pushable) ·
+        ^ scree trap · + herb (+5 HP) · # rock · ~ ice · : chasm · &gt; trailhead / pass exit
+      </div>
+      <div class="card"><h2>Trail log</h2><div id="log"></div></div>
+    </div>
+  </div>
+  <p class="sub">Original ASCII art and code, drawn with text only. No external assets.</p>
+</main>
+
+<div id="overlay"><div class="box">
+  <h2 id="ovTitle"></h2><p id="ovText"></p>
+  <div class="row" style="justify-content:center">
+    <button id="ovRestart">Retry this seed</button>
+    <button id="ovRandom">New random mountain</button>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+/* ============ seeded RNG ============ */
+function hashSeed(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+/* ============ world layout: 9 regions, 3x3, snake pass ============ */
+const W=15,H=11;
+const NAMES=['Trailhead Pines','Goat Meadow','Icefall Gate','Lantern Hollow','Echo Cavern','Wind Saddle','Broken Span','Last Camp','Summit Shrine'];
+const COORDS=[[0,0],[1,0],[2,0],[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]];
+const PATH=[0,1,2,5,4,3,6,7,8];            // order along the pass
+const DEPTH={}; PATH.forEach((r,i)=>DEPTH[r]=i);
+const DIRS={N:[0,-1],S:[0,1],W:[-1,0],E:[1,0]};
+const OPP={N:'S',S:'N',W:'E',E:'W'};
+function dirBetween(a,b){const dx=COORDS[b][0]-COORDS[a][0],dy=COORDS[b][1]-COORDS[a][1];
+  for(const d in DIRS)if(DIRS[d][0]===dx&&DIRS[d][1]===dy)return d;return null}
+function exitPos(dir){return dir==='N'?[7,0]:dir==='S'?[7,H-1]:dir==='W'?[0,5]:[W-1,5]}
+
+const QUESTS={
+  relic:{title:'Recover the Sun Relic ($)',clue:'The relic glints on the summit shrine. Take it, then come back down — the mountain will rearrange the road behind you.'},
+  curse:{title:'Lift the curse at the altar (A)',clue:'A curse sits on the summit altar. Carry the juniper offering (❀) from Echo Cavern to the altar, then return.'},
+  beast:{title:'Drive off the Summit Beast (B)',clue:'A beast dens on the summit. Find the war-horn (♪) in Echo Cavern and sound it beside the beast — or shove it onto scree and fight smart. Then return.'}
+};
+const FOES={
+  ram:{ch:'R',name:'Crag Ram',hp:7},
+  slinger:{ch:'S',name:'Eyrie Slinger',hp:5},
+  pika:{ch:'p',name:'Pika',hp:4},
+  beast:{ch:'B',name:'Summit Beast',hp:14}
+};
+
+let G=null;
+function newGame(seedStr){
+  const rng=mulberry32(hashSeed(seedStr));
+  const questKeys=Object.keys(QUESTS);
+  const quest=questKeys[Math.floor(rng()*3)];
+  const edges={}; for(let i=0;i<9;i++)edges[i]={};
+  for(let i=0;i<PATH.length-1;i++){const a=PATH[i],b=PATH[i+1];edges[a][dirBetween(a,b)]=b;edges[b][dirBetween(b,a)]=a}
+  const regions=[];
+  for(let r=0;r<9;r++)regions.push(genRegion(r,rng,quest));
+  G={seed:seedStr,rng,quest,edges,regions,region:0,px:2,py:5,face:[1,0],
+     hp:20,maxHp:20,turn:0,blinkCd:0,shoveCd:0,
+     gear:{pick:false,lantern:false,rope:false},questItem:false,phase:'out',over:false,log:[]};
+  log('The mountain calls. Seed “'+seedStr+'”.','info');
+  log(QUESTS[quest].clue,'info');
+  render();
+}
+function genRegion(r,rng,quest){
+  const tiles=[];
+  for(let y=0;y<H;y++){tiles.push([]);for(let x=0;x<W;x++)
+    tiles[y].push(x===0||y===0||x===W-1||y===H-1?'#':'.')}
+  const rocks=4+Math.floor(rng()*5);
+  for(let i=0;i<rocks;i++){const x=2+Math.floor(rng()*(W-4)),y=2+Math.floor(rng()*(H-4));tiles[y][x]='#'}
+  const reg={tiles,items:[],foes:[],boulders:[],dark:(r===4||r===3)};
+  const free=(x,y)=>tiles[y][x]==='.'&&!reg.items.some(i=>i.x===x&&i.y===y)&&
+    !reg.boulders.some(b=>b.x===x&&b.y===y)&&!reg.foes.some(f=>f.x===x&&f.y===y);
+  const spot=()=>{for(let t=0;t<200;t++){const x=1+Math.floor(rng()*(W-2)),y=1+Math.floor(rng()*(H-2));
+    if(free(x,y)&&!(r===0&&x<4))return[x,y]}return[7,5]};
+  if(r===2){
+    tiles[8][6]='#';tiles[8][8]='#';tiles[9][6]='#';tiles[9][8]='#';
+    tiles[8][7]='~';tiles[9][7]='~';}
+  if(r===6){
+    tiles[4][11]='#';tiles[6][11]='#';tiles[4][12]='#';tiles[6][12]='#';tiles[4][13]='#';tiles[6][13]='#';
+    tiles[5][11]=':';tiles[5][12]=':';tiles[5][13]=':';}
+  if(r===1)reg.items.push({x:11,y:2,ch:'⛏',kind:'pick',label:'ice pick'});
+  if(r===5)reg.items.push({x:3,y:2,ch:'✦',kind:'lantern',label:'lantern'});
+  if(r===3)reg.items.push({x:3,y:8,ch:'⌒',kind:'rope',label:'rope'});
+  if(r===4&&quest==='curse')reg.items.push({x:11,y:8,ch:'❀',kind:'offering',label:'juniper offering'});
+  if(r===4&&quest==='beast')reg.items.push({x:11,y:8,ch:'♪',kind:'horn',label:'war-horn'});
+  if(r===8&&quest==='relic')reg.items.push({x:7,y:3,ch:'$',kind:'relic',label:'Sun Relic'});
+  if(r===8&&quest==='curse')reg.items.push({x:7,y:3,ch:'A',kind:'altar',label:'cursed altar'});
+  if(r>0&&rng()<0.8){const[x,y]=spot();reg.items.push({x,y,ch:'+',kind:'herb',label:'mountain herb'})}
+  const traps=r===0?0:1+Math.floor(rng()*2);
+  for(let i=0;i<traps;i++){const[x,y]=spot();tiles[y][x]='^'}
+  if(r>0){const n=1+Math.floor(rng()*2);for(let i=0;i<n;i++){const[x,y]=spot();reg.boulders.push({x,y})}}
+  if(r===8&&quest==='beast')reg.foes.push(mkFoe('beast',7,3));
+  const depth=DEPTH[r];
+  if(depth>=1){
+    const pool=depth<3?['pika','pika','ram']:depth<6?['pika','ram','slinger']:['ram','slinger','pika','pika'];
+    const n=Math.min(1+Math.floor(depth/3)+(rng()<0.5?1:0),4);
+    for(let i=0;i<n;i++){const[x,y]=spot();reg.foes.push(mkFoe(pool[Math.floor(rng()*pool.length)],x,y))}
+  }
+  // guarantee: centre, every pass-exit approach and every item mutually reachable
+  const targets=[[7,1],[7,H-2],[1,5],[W-2,5]].concat(reg.items.map(i=>[i.x,i.y]));
+  for(let guard=0;guard<80;guard++){
+    const seen=bfs(reg,7,5);
+    const bad=targets.filter(([x,y])=>!seen.has(x+','+y));
+    if(!bad.length)break;
+    carve(reg,7,5,bad[0][0],bad[0][1]);
+  }
+  // boulders must never seal the only road: drop any that disconnect targets
+  reg.boulders=reg.boulders.filter(b=>{
+    const seen=bfs(reg,7,5,new Set([b.x+','+b.y]));
+    return targets.every(([x,y])=>seen.has(x+','+y));
+  });
+  return reg;
+}
+function bfs(reg,sx,sy,extraBlocked){
+  const seen=new Set([sx+','+sy]),q=[[sx,sy]];
+  while(q.length){const[x,y]=q.pop();
+    for(const d in DIRS){const nx=x+DIRS[d][0],ny=y+DIRS[d][1];
+      if(nx<1||ny<1||nx>=W-1||ny>=H-1||seen.has(nx+','+ny))continue;
+      if(extraBlocked&&extraBlocked.has(nx+','+ny))continue;
+      if(reg.tiles[ny][nx]==='#')continue;
+      seen.add(nx+','+ny);q.push([nx,ny])}}
+  return seen;
+}
+function carve(reg,x0,y0,x1,y1){let x=x0,y=y0;
+  while(x!==x1){x+=Math.sign(x1-x);if(reg.tiles[y][x]==='#'&&x>0&&x<W-1)reg.tiles[y][x]='.'}
+  while(y!==y1){y+=Math.sign(y1-y);if(reg.tiles[y][x]==='#'&&y>0&&y<H-1)reg.tiles[y][x]='.'}}
+function mkFoe(type,x,y){return{type,x,y,hp:FOES[type].hp,maxHp:FOES[type].hp,state:'idle',tx:0,ty:0,dx:0,dy:0,stun:0}}
+
+const reg=()=>G.regions[G.region];
+const foeAt=(x,y)=>reg().foes.find(f=>f.x===x&&f.y===y);
+const boulderAt=(x,y)=>reg().boulders.find(b=>b.x===x&&b.y===y);
+const itemAt=(x,y)=>reg().items.find(i=>i.x===x&&i.y===y);
+function log(msg,cls){G.log.push({msg,cls:cls||''});if(G.log.length>80)G.log.shift()}
+function tileAt(x,y){if(x<0||y<0||x>=W||y>=H)return'#';return reg().tiles[y][x]}
+function passableForPlayer(x,y){
+  const t=tileAt(x,y);
+  if(t==='#')return false;
+  if(t==='~'&&!G.gear.pick)return false;
+  if(t===':'&&!G.gear.rope)return false;
+  return true;
+}
+function los(x0,y0,x1,y1){
+  if(x0!==x1&&y0!==y1)return false;
+  const dx=Math.sign(x1-x0),dy=Math.sign(y1-y0);let x=x0+dx,y=y0+dy;
+  while(x!==x1||y!==y1){if(tileAt(x,y)==='#'||boulderAt(x,y))return false;x+=dx;y+=dy}
+  return true;
+}
+function threatened(){
+  const s=new Set();
+  for(const f of reg().foes){
+    if(f.state==='windup'){let x=f.x+f.dx,y=f.y+f.dy;
+      while(tileAt(x,y)!=='#'&&!boulderAt(x,y)){s.add(x+','+y);x+=f.dx;y+=f.dy}}
+    if(f.state==='aim')s.add(f.tx+','+f.ty);
+  }
+  return s;
+}
+
+function act(fn){if(G.over)return;if(fn()){endTurn()}}
+function tryMove(dx,dy){
+  G.face=[dx,dy];
+  const nx=G.px+dx,ny=G.py+dy;
+  for(const d in G.edges[G.region]){const[ex,ey]=exitPos(d);
+    if(nx===ex&&ny===ey){travel(d);return true}}
+  const foe=foeAt(nx,ny);
+  if(foe){hurtFoe(foe,3,'You strike the '+FOES[foe.type].name);return true}
+  const b=boulderAt(nx,ny);
+  if(b){const bx=nx+dx,by=ny+dy,bf=foeAt(bx,by);
+    if(bf){hurtFoe(bf,4,'The boulder crushes the '+FOES[bf.type].name);log('Boulder rolls into the '+FOES[bf.type].name+'!','good')}
+    else if(passableForPlayer(bx,by)&&!boulderAt(bx,by)){b.x=bx;b.y=by;log('You heave the boulder aside.')}
+    else{log('The boulder will not budge that way.');return false}
+    G.px=nx;G.py=ny;afterStep();return true}
+  const t=tileAt(nx,ny);
+  if(t==='#'){log('Solid rock.');return false}
+  if(t==='~'&&!G.gear.pick){log('Sheet ice. You need an ice pick (⛏) — check Goat Meadow.','warn');return false}
+  if(t===':'&&!G.gear.rope){log('A chasm. You need a rope (⌒) — search Lantern Hollow.','warn');return false}
+  G.px=nx;G.py=ny;afterStep();return true;
+}
+function afterStep(){
+  const it=itemAt(G.px,G.py);
+  if(it)pickup(it);
+  if(tileAt(G.px,G.py)==='^'){hurtPlayer(2,'Scree gives way under you')}
+  if(G.region===0&&G.px===1&&G.py===5&&G.phase==='return')win();
+  checkBeastHorn();
+}
+function checkBeastHorn(){
+  if(G.quest==='beast'&&G.questItem&&G.phase==='out'){
+    const beast=reg().foes.find(f=>f.type==='beast');
+    if(beast&&Math.abs(beast.x-G.px)+Math.abs(beast.y-G.py)===1){
+      reg().foes=reg().foes.filter(f=>f!==beast);
+      log('You sound the war-horn! The beast bounds away over the ridge.','good');
+      completeQuest();
+    }
+  }
+}
+function pickup(it){
+  const R=reg();
+  if(it.kind==='herb'){if(G.hp>=G.maxHp){log('A herb (+5 HP) — you are unhurt, leave it for later.');return}
+    G.hp=Math.min(G.maxHp,G.hp+5);R.items=R.items.filter(i=>i!==it);log('You chew the bitter herb. +5 HP.','good');return}
+  if(it.kind==='altar'){
+    if(G.questItem){R.items=R.items.filter(i=>i!==it);
+      log('You lay the juniper on the altar. The curse lifts like morning mist.','good');completeQuest()}
+    else log('The altar is cold. It wants a juniper offering (❀) from Echo Cavern.','warn');
+    return}
+  R.items=R.items.filter(i=>i!==it);
+  if(it.kind==='pick'){G.gear.pick=true;log('Picked up the ice pick ⛏. Ice (~) is crossable now.','good')}
+  if(it.kind==='lantern'){G.gear.lantern=true;log('Picked up the lantern ✦. Dark caverns are lit now.','good')}
+  if(it.kind==='rope'){G.gear.rope=true;log('Picked up the rope ⌒. Chasms (:) are crossable now.','good')}
+  if(it.kind==='offering'||it.kind==='horn'){G.questItem=true;
+    log('Picked up the '+it.label+'. Carry it to the summit.','good')}
+  if(it.kind==='relic'){log('You lift the Sun Relic. It is warm. Now — back down.','good');completeQuest()}
+}
+function completeQuest(){
+  if(G.phase!=='out')return;
+  G.phase='return';
+  delete G.edges[5][dirBetween(5,4)];delete G.edges[4][dirBetween(4,5)];
+  G.edges[8][dirBetween(8,5)]=5;G.edges[5][dirBetween(5,8)]=8;
+  log('A rumble below: rockfall seals the Echo Cavern road, and a wind tunnel sighs open from the summit toward Wind Saddle. Return to the trailhead (>)!','warn');
+}
+function travel(dir){
+  const dest=G.edges[G.region][dir];
+  G.region=dest;
+  const[ex,ey]=exitPos(OPP[dir]);
+  G.px=ex===0?1:ex===W-1?W-2:ex;G.py=ey===0?1:ey===H-1?H-2:ey;
+  log('— '+NAMES[dest]+' —','info');
+  if(reg().dark&&!G.gear.lantern)log('Pitch dark. You can only feel a few steps around you. A lantern (✦) waits in Wind Saddle.','warn');
+  afterStep();
+}
+function hurtFoe(foe,dmg,verb){
+  foe.hp-=dmg;log(verb+' for '+dmg+'. ('+Math.max(foe.hp,0)+'/'+foe.maxHp+' HP)');
+  if(foe.hp<=0){reg().foes=reg().foes.filter(f=>f!==foe);
+    log('The '+FOES[foe.type].name+' is down.','good');
+    if(foe.type==='beast'&&G.phase==='out'){log('The summit is quiet again.','good');completeQuest()}}
+}
+function hurtPlayer(dmg,what){
+  G.hp-=dmg;log(what+': −'+dmg+' HP.','warn');
+  if(G.hp<=0)die(what);
+}
+function blink(){
+  const[dx,dy]=G.face;let tx=G.px,ty=G.py;
+  for(let i=0;i<3;i++){const nx=tx+dx,ny=ty+dy;
+    if(!passableForPlayer(nx,ny)||foeAt(nx,ny)||boulderAt(nx,ny))break;tx=nx;ty=ny}
+  if(tx===G.px&&ty===G.py){log('Blink fizzles — rock in the way. Face open ground.');return false}
+  G.px=tx;G.py=ty;G.blinkCd=4;log('You blink through the cold air.','info');afterStep();return true;
+}
+function shove(){
+  const[dx,dy]=G.face,foe=foeAt(G.px+dx,G.py+dy);
+  if(!foe){log('Shove needs a foe right in front of you.');return false}
+  G.shoveCd=3;
+  let x=foe.x,y=foe.y,moved=0;
+  for(let i=0;i<2;i++){const nx=x+dx,ny=y+dy;
+    if(tileAt(nx,ny)==='#'||boulderAt(nx,ny)||foeAt(nx,ny))break;x=nx;y=ny;moved++}
+  foe.x=x;foe.y=y;foe.state='idle';
+  if(moved<2){foe.stun=1;hurtFoe(foe,3,'You slam the '+FOES[foe.type].name+' into rock')}
+  else log('You shove the '+FOES[foe.type].name+' back two paces.');
+  if(reg().foes.includes(foe)&&tileAt(foe.x,foe.y)==='^')hurtFoe(foe,3,'Scree tears at the '+FOES[foe.type].name);
+  return true;
+}
+
+function endTurn(){
+  G.turn++;
+  if(G.blinkCd>0)G.blinkCd--;if(G.shoveCd>0)G.shoveCd--;
+  for(const f of[...reg().foes]){if(G.over)return;foeAct(f)}
+  checkBeastHorn();
+  render();
+}
+function foeAct(f){
+  if(f.stun>0){f.stun--;log('The '+FOES[f.type].name+' is stunned.');return}
+  const dist=Math.abs(f.x-G.px)+Math.abs(f.y-G.py);
+  if(f.type==='ram'){
+    if(f.state==='windup'){f.state='idle';
+      let x=f.x,y=f.y,hit=false;
+      for(let i=0;i<5;i++){const nx=x+f.dx,ny=y+f.dy;
+        if(nx===G.px&&ny===G.py){hit=true;break}
+        if(tileAt(nx,ny)==='#'||boulderAt(nx,ny)||foeAt(nx,ny))break;x=nx;y=ny}
+      f.x=x;f.y=y;
+      if(hit)hurtPlayer(4,'The Crag Ram charges into you');
+      else{log('The Crag Ram charges past and skids to a halt.','good');
+        if(tileAt(f.x+f.dx,f.y+f.dy)==='#')hurtFoe(f,2,'It cracks its horns on the rock')}
+      return}
+    if((f.x===G.px||f.y===G.py)&&dist<=5&&dist>1&&los(f.x,f.y,G.px,G.py)){
+      f.state='windup';f.dx=Math.sign(G.px-f.x);f.dy=Math.sign(G.py-f.y);
+      log('⚠ The Crag Ram paws the ground — it will charge along the red tiles. Sidestep!','warn');return}
+    stepToward(f);if(adjacent(f))hurtPlayer(2,'The Crag Ram butts you');return;
+  }
+  if(f.type==='slinger'){
+    if(f.state==='aim'){f.state='idle';
+      if(los(f.x,f.y,G.px,G.py)&&G.px===f.tx&&G.py===f.ty)hurtPlayer(3,'A sling-stone cracks into you');
+      else if(los(f.x,f.y,G.px,G.py)&&(f.x===G.px||f.y===G.py))hurtPlayer(2,'A sling-stone grazes you');
+      else log('The sling-stone whistles past. Cover works.','good');
+      return}
+    if(dist===1){stepAway(f);return}
+    if((f.x===G.px||f.y===G.py)&&dist<=6&&los(f.x,f.y,G.px,G.py)){
+      f.state='aim';f.tx=G.px;f.ty=G.py;
+      log('⚠ The Eyrie Slinger is aiming at your tile. Move, or break its sightline with a boulder.','warn');return}
+    stepToward(f);return;
+  }
+  if(f.type==='pika'||f.type==='beast'){
+    if(adjacent(f)){
+      const pack=reg().foes.filter(o=>o!==f&&Math.abs(o.x-f.x)+Math.abs(o.y-f.y)===1).length;
+      const dmg=f.type==='beast'?4:1+pack;
+      hurtPlayer(dmg,'The '+FOES[f.type].name+' bites'+(pack?' (pack bonus +'+pack+')':''));
+      return}
+    stepToward(f);
+    if(tileAt(f.x,f.y)==='^')hurtFoe(f,2,'Scree shifts under the '+FOES[f.type].name);
+    return;
+  }
+}
+const adjacent=f=>Math.abs(f.x-G.px)+Math.abs(f.y-G.py)===1;
+function foeFree(x,y){return tileAt(x,y)!=='#'&&tileAt(x,y)!=='~'&&tileAt(x,y)!==':'&&
+  !boulderAt(x,y)&&!foeAt(x,y)&&!(x===G.px&&y===G.py)}
+function stepToward(f){
+  const opts=[[Math.sign(G.px-f.x),0],[0,Math.sign(G.py-f.y)]]
+    .filter(([dx,dy])=>dx||dy)
+    .sort((a,b)=>(Math.abs(G.px-(f.x+b[0]))+Math.abs(G.py-(f.y+b[1])))-
+                  (Math.abs(G.px-(f.x+a[0]))+Math.abs(G.py-(f.y+a[1]))));
+  for(const[dx,dy]of opts)if(foeFree(f.x+dx,f.y+dy)){f.x+=dx;f.y+=dy;return}
+}
+function stepAway(f){
+  for(const d in DIRS){const[dx,dy]=DIRS[d];
+    if(foeFree(f.x+dx,f.y+dy)&&Math.abs(f.x+dx-G.px)+Math.abs(f.y+dy-G.py)>1){f.x+=dx;f.y+=dy;return}}
+}
+
+function die(cause){G.over=true;showOverlay('The mountain keeps you',
+  cause+'.<br>Seed “'+G.seed+'” · survived '+G.turn+' turns · reached '+NAMES[G.region]+'.<br>Permadeath: this climber is gone.')}
+function win(){G.over=true;showOverlay('🏔 You came back down',
+  'Quest complete and home by the trailhead pines.<br>Seed “'+G.seed+'” · '+G.turn+' turns · '+G.hp+' HP to spare.')}
+function showOverlay(t,html){document.getElementById('ovTitle').textContent=t;
+  document.getElementById('ovText').innerHTML=html;
+  document.getElementById('overlay').style.display='flex';render()}
+
+const COLORS={'@':'#f2c14e','R':'#ff6b5e','S':'#ff9e5e','p':'#e08ac0','B':'#ff3b30','#':'#5a6a7d',
+  '~':'#7fc4d0',':':'#3d4756','^':'#c9a227','o':'#b8a888','+':'#7fd08a','$':'#f2c14e','A':'#c09ae0','>':'#7fd08a'};
+function render(){
+  const R=reg(),threat=threatened(),dark=R.dark&&!G.gear.lantern;
+  let html='';
+  for(let y=0;y<H;y++){for(let x=0;x<W;x++){
+    let ch=R.tiles[y][x];
+    for(const d in G.edges[G.region]){const[ex,ey]=exitPos(d);if(x===ex&&y===ey)ch='>'}
+    if(G.region===0&&x===1&&y===5)ch='>';
+    const it=itemAt(x,y);if(it)ch=it.ch;
+    if(boulderAt(x,y))ch='o';
+    const f=foeAt(x,y);if(f)ch=FOES[f.type].ch;
+    if(x===G.px&&y===G.py)ch='@';
+    const seen=!dark||Math.abs(x-G.px)+Math.abs(y-G.py)<=3;
+    if(!seen){html+='<span class="dimcell"> </span>';continue}
+    const cls=threat.has(x+','+y)?' class="threat"':'';
+    const col=COLORS[ch]?' style="color:'+COLORS[ch]+'"':'';
+    html+='<span'+cls+col+'>'+ch+'</span>';
+  }html+='\n'}
+  document.getElementById('board').innerHTML=html;
+  document.getElementById('regionName').textContent=
+    NAMES[G.region]+'  ·  region '+(DEPTH[G.region]+1)+' of 9'+(R.dark?'  ·  dark cavern':'');
+  const bar='█'.repeat(Math.max(G.hp,0))+'░'.repeat(Math.max(G.maxHp-G.hp,0));
+  document.getElementById('hud').innerHTML=
+    'HP <b>'+Math.max(G.hp,0)+'/'+G.maxHp+'</b> '+bar+'<br>Turn '+G.turn+' · seed “'+G.seed+'”<br>'+
+    'Gear: '+(G.gear.pick?'⛏ ice pick ':'')+(G.gear.lantern?'✦ lantern ':'')+(G.gear.rope?'⌒ rope':'')+
+    ((!G.gear.pick&&!G.gear.lantern&&!G.gear.rope)?'none yet':'')+'<br>'+
+    'Blink (Q): '+(G.blinkCd?G.blinkCd+' turns':'ready')+' · Shove (E): '+(G.shoveCd?G.shoveCd+' turns':'ready')+
+    ' · facing '+({ '1,0':'east','-1,0':'west','0,1':'south','0,-1':'north'}[G.face.join(',')]);
+  document.getElementById('quest').innerHTML='<b>'+QUESTS[G.quest].title+'</b><br>'+QUESTS[G.quest].clue+
+    '<br><span class="info">'+(G.phase==='out'?'Phase: climb. Follow the pass exits (>).':
+      'Phase: RETURN. The road changed — reach the trailhead (>) in Trailhead Pines.')+'</span>';
+  const intents=R.foes.map(f=>{
+    let s=FOES[f.type].ch+' '+FOES[f.type].name+' ('+f.hp+' HP): ';
+    if(f.stun>0)s+='stunned';
+    else if(f.state==='windup')s+='<span class="warn">CHARGING next turn along red tiles</span>';
+    else if(f.state==='aim')s+='<span class="warn">SHOOTING your marked tile next turn</span>';
+    else if(f.type==='ram')s+='will telegraph a charge if you share its row/column';
+    else if(f.type==='slinger')s+='will aim if you share its row/column with clear sight';
+    else if(f.type==='pika')s+='bites harder beside packmates — split the pack';
+    else s+='guards the summit';
+    return s});
+  document.getElementById('intents').innerHTML=intents.length?intents.join('<br>'):'No foes here. Breathe.';
+  const logEl=document.getElementById('log');
+  logEl.innerHTML=G.log.slice(-30).map(l=>'<div class="'+l.cls+'">'+l.msg+'</div>').join('');
+  logEl.scrollTop=logEl.scrollHeight;
+  document.getElementById('btnBlink').disabled=G.blinkCd>0||G.over;
+  document.getElementById('btnShove').disabled=G.shoveCd>0||G.over;
+}
+
+document.addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  const moves={arrowup:[0,-1],w:[0,-1],arrowdown:[0,1],s:[0,1],arrowleft:[-1,0],a:[-1,0],arrowright:[1,0],d:[1,0]};
+  if(moves[k]){e.preventDefault();act(()=>tryMove(moves[k][0],moves[k][1]))}
+  else if(k==='q')act(()=>G.blinkCd===0?blink():(log('Blink recharging ('+G.blinkCd+').'),false));
+  else if(k==='e')act(()=>G.shoveCd===0?shove():(log('Shove recharging ('+G.shoveCd+').'),false));
+  else if(k==='.'||k===' '){e.preventDefault();act(()=>{log('You wait, watching intentions.');return true})}
+  else if(k==='r')start(G.seed);
+});
+document.querySelectorAll('[data-dir]').forEach(b=>b.addEventListener('click',()=>{
+  const[dx,dy]=b.dataset.dir.split(',').map(Number);act(()=>tryMove(dx,dy))}));
+document.getElementById('btnWait').addEventListener('click',()=>act(()=>{log('You wait, watching intentions.');return true}));
+document.getElementById('btnBlink').addEventListener('click',()=>act(()=>blink()));
+document.getElementById('btnShove').addEventListener('click',()=>act(()=>shove()));
+document.getElementById('btnRestart').addEventListener('click',()=>start(G.seed));
+document.getElementById('btnSeed').addEventListener('click',()=>{
+  const v=document.getElementById('seedInput').value.trim();if(v)start(v)});
+document.getElementById('btnRandom').addEventListener('click',()=>start(randomSeed()));
+document.getElementById('ovRestart').addEventListener('click',()=>start(G.seed));
+document.getElementById('ovRandom').addEventListener('click',()=>start(randomSeed()));
+function randomSeed(){return 'peak-'+Math.floor(Math.random()*90000+10000)}
+function start(seed){
+  document.getElementById('overlay').style.display='none';
+  document.getElementById('seedInput').value=seed;
+  newGame(seed);
+}
+const urlSeed=new URLSearchParams(location.search).get('seed');
+start(urlSeed||'first-ascent');
+</script>
+</body>
+</html>
